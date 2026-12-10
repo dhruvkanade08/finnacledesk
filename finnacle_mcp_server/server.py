@@ -5,8 +5,11 @@ the tool's name, its description (the docstring) and its inputs (the parameters)
 so write the description for the model: what the tool returns, and in what format.
 """
 
+import csv
 import json
 import logging
+import re
+from pathlib import Path
 from typing import Annotated
 
 from dotenv import load_dotenv
@@ -52,3 +55,54 @@ def search_handbook(
 
 
 # Module 3a: add the get_my_expense_claims tool below this line.
+
+
+class GetMyExpenseClaimsInput(BaseModel):
+    """The checked input of get_my_expense_claims. No fields: the model has no way to name an employee."""
+    pass
+
+
+@mcp.tool()
+def get_my_expense_claims(ctx: Context) -> str:
+    """Get the expense claims of the employee who is asking.
+
+    Input: none. This tool takes no parameters.
+    Returns: a JSON list of the asker's expense claims, newest first (by expense_date). Each claim is an object with these fields:
+    - claim_id (string, for example "EXP-0033")
+    - employee_id (string, for example "E017")
+    - expense_date (string, YYYY-MM-DD format, for example "2026-12-07")
+    - vendor (string, for example "The Bay Leaf")
+    - category (string, for example "client_entertainment")
+    - amount (number, rupees as an integer, for example 4200)
+    - status (string, for example "pending" or "approved")
+    - decided_by (string, the approver ID, or empty string if pending)
+    - submitted_on (string, YYYY-MM-DD format, for example "2026-12-08")
+    """
+    asker_id = asker_id_from(ctx)
+    if asker_id is None:
+        raise ValueError("No asker_id in request metadata: who is asking?")
+    
+    logger.info("get_my_expense_claims called by %s", asker_id)
+    
+    # Warn if the asker_id doesn't match the expected pattern (E followed by digits)
+    if not re.match(r"^E\d+$", asker_id):
+        logger.warning("Unusual asker_id format: %s", asker_id)
+    
+    # Read and parse the expense claims CSV
+    csv_path = Path("data/expense_claims.csv")
+    with open(csv_path, "r", encoding="utf-8") as f:
+        reader = csv.DictReader(f)
+        all_claims = list(reader)
+    
+    # Filter: keep only the asker's claims, and convert amount to int
+    my_claims = []
+    for claim in all_claims:
+        if claim["employee_id"] == asker_id:
+            claim["amount"] = int(claim["amount"])
+            my_claims.append(claim)
+    
+    # Sort by expense_date descending, then submitted_on descending
+    my_claims.sort(key=lambda c: (c["expense_date"], c["submitted_on"]), reverse=True)
+    
+    return json.dumps(my_claims, ensure_ascii=False)
+
